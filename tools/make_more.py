@@ -587,6 +587,163 @@ def picnic():
     return im.resize((W * 15, H * 15), Image.NEAREST)
 
 
+# ---------------------------------------------------------------- 5. rainy window
+BACK, BACK_D, RIM = rgb('#56575b'), rgb('#444549'), rgb('#9fbb9b')
+
+
+def mouse_back():
+    """Back view, hugging its knees: one rounded silhouette, rim-lit by the window."""
+    def e(x, y, cx, cy, rx, ry):
+        return ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1
+    fill, part = {}, {}
+    for y in range(-2, 28):
+        for x in range(-3, 27):
+            if e(x, y, 11.5, 9.5, 9.6, 6.4): part[(x, y)] = 'head'
+            elif e(x, y, 3.2, 3.0, 3.4, 3.4) or e(x, y, 19.8, 3.0, 3.4, 3.4): part[(x, y)] = 'ear'
+            elif e(x, y, 11.5, 19.6, 9.2, 7.0): part[(x, y)] = 'body'
+            elif e(x, y, 1.8, 20.5, 2.1, 2.3) or e(x, y, 21.2, 20.5, 2.1, 2.3): part[(x, y)] = 'elbow'
+            else: continue
+            fill[(x, y)] = BACK
+    for fx in (4, 19):  # toes peeking out under the hunched back
+        for x in range(fx - 1, fx + 2):
+            if (x, 26) not in fill: fill[(x, 26)] = BACK_D; part[(x, 26)] = 'toe'
+    g = over(ring(fill), fill)
+    # creases: ear roots, the head resting on the knees, elbows
+    for (x, y), pt in part.items():
+        below, above = part.get((x, y + 1)), part.get((x, y - 1))
+        if pt == 'ear' and below == 'head': g[(x, y)] = OUT
+        if pt == 'head' and below in ('body',) and 5 <= x <= 18: g[(x, y)] = BACK_D
+        if pt == 'elbow' and part.get((x + (1 if x < 11 else -1), y)) == 'body': g[(x, y)] = BACK_D
+    # rim light along the outer top/side edge
+    for (x, y), c in list(g.items()):
+        if c == BACK and y < 17 and any((x + dx, y + dy) not in fill for dx, dy in ((0, -1), (-1, 0), (1, 0))):
+            g[(x, y)] = RIM
+    # tail curling out on the floor
+    for q in line((14, 26), (18, 27)) + line((18, 27), (23, 27)) + line((23, 27), (26, 26)) + line((26, 26), (27, 24)):
+        if q not in fill: g[q] = OUT
+    return g
+
+
+def mix(a, b, t):
+    return tuple(round(a[i] * (1 - t) + b[i] * t) for i in range(3))
+
+
+def rainy_window(frames=8):
+    """Mouse sitting on the floor, back to us, before a floor-to-ceiling window full of trees in heavy rain."""
+    W, H = 128, 72
+    WX0, WX1, WY0, FLOOR = 12, 116, 3, 52
+    rnd = random.Random(9)
+    base = {}
+    # room: dim wall and wooden floor
+    for y in range(H):
+        for x in range(W):
+            if y < FLOOR:
+                base[(x, y)] = rgb('#2f3330') if (x + y) % 7 else rgb('#2c302d')
+            else:
+                plank = ((y - FLOOR) * 3 + (x // 23) * 5) % 4
+                base[(x, y)] = rgb(['#4b3e34', '#463a30', '#4f4237', '#43372e'][plank])
+    for y in range(FLOOR, H):
+        if (y - FLOOR) % 4 == 3:
+            for x in range(W): base[(x, y)] = rgb('#3a2f27')
+    # outside: misty sky, then layers of trees filling the glass
+    out = {}
+    for y in range(WY0, FLOOR):
+        for x in range(WX0, WX1):
+            out[(x, y)] = mix(rgb('#cfdccd'), rgb('#a9c2a5'), (y - WY0) / (FLOOR - WY0))
+    layers = [('#9dbb95', '#b3ccaa', 3, 5.5, 8), ('#7fab76', '#97bf8a', 7, 6, 10), ('#6f9f68', '#88b37c', 13, 6, 13),
+              ('#4a8248', '#63985a', 22, 7, 16), ('#33683a', '#4a8046', 32, 8, 22)]
+    for li, (dark, light, top, r, n) in enumerate(layers):
+        blobs = [(WX0 - 6 + i * (WX1 - WX0 + 12) / n + rnd.uniform(-2.5, 2.5), top + rnd.uniform(-3, 3), r * rnd.uniform(0.8, 1.3)) for i in range(n + 1)]
+        for x in range(WX0, WX1):
+            cx_ = x + 0.5
+            cands = [(b[1] - math.sqrt(b[2] ** 2 - (cx_ - b[0]) ** 2), b) for b in blobs if abs(cx_ - b[0]) < b[2]]
+            if not cands: continue
+            ytop, (bx, by, br) = min(cands)
+            for y in range(max(WY0, int(math.ceil(ytop))), FLOOR):
+                depth = y - ytop
+                side = (cx_ - bx) / br  # light comes from the upper right
+                if depth < 1.5 + 1.2 * max(0, side): c = rgb(light)
+                elif depth < br * 0.9: c = rgb(dark)
+                else: c = mix(rgb(dark), rgb('#1f3d24'), min(0.45, (depth - br * 0.9) / (br * 3)))
+                out[(x, y)] = c
+        for _ in range(n * 5):  # leaf texture
+            x, y = rnd.randrange(WX0, WX1), rnd.randrange(max(WY0, top - 4), FLOOR)
+            if (x, y) in out: out[(x, y)] = mix(out[(x, y)], rgb(light), 0.5)
+    # rain haze over the trees
+    for p_, c in out.items():
+        out[p_] = mix(c, rgb('#c8d6c6'), 0.18)
+    # window frame: outer frame, two mullions, a transom near the top
+    frame = {}
+    for y in range(WY0 - 2, FLOOR + 1):
+        for x in range(WX0 - 2, WX1 + 2):
+            edge = x < WX0 or x >= WX1 or y < WY0 or y == FLOOR
+            mull = x in (46, 47, 81, 82) or y in (12, 13)
+            if edge or mull:
+                frame[(x, y)] = rgb('#1c1f1d') if edge else rgb('#262a27')
+    for x in range(WX0 - 2, WX1 + 2): frame[(x, FLOOR)] = rgb('#3d4340')  # sill catches light
+    # light spilling onto the floor: a dim green reflection of the window
+    refl = {}
+    for y in range(FLOOR + 1, H):
+        d = y - FLOOR
+        t = max(0.0, 0.42 - d * 0.02)
+        for x in range(W):
+            sx = WX0 + (x - WX0)  # straight down
+            src_y = FLOOR - d * 2
+            if WX0 <= sx < WX1 and src_y >= WY0:
+                src = frame.get((sx, src_y)) or out.get((sx, src_y))
+                if src: refl[(x, y)] = mix(base[(x, y)], src, t)
+    # the mouse, centred low, and its soft shadow towards us
+    mouse = shift(mouse_back(), 52, 38)
+    shadow = {}
+    for y in range(64, 70):
+        for x in range(46, 84):
+            if ((x + 0.5 - 64) / 17) ** 2 + ((y + 0.5 - 66) / 3.2) ** 2 <= 1:
+                shadow[(x, y)] = 0.35
+    # a mug of something warm next to it
+    mug = {(x, y): rgb('#e9e4dc') for x in range(86, 90) for y in range(61, 65)}
+    for x in range(86, 90): mug[(x, 61)] = rgb('#6b4226')
+    mugg = over(ring(mug), mug); mugg[(90, 62)] = OUT; mugg[(91, 62)] = OUT; mugg[(91, 63)] = OUT; mugg[(90, 64)] = OUT; mugg[(90, 63)] = rgb('#e9e4dc')
+    # static droplets on the glass
+    drops = [(rnd.randrange(WX0 + 1, WX1 - 1), rnd.randrange(WY0 + 2, FLOOR - 2)) for _ in range(46)]
+    trickles = [(rnd.randrange(WX0 + 2, WX1 - 2), rnd.randrange(WY0, FLOOR), rnd.choice((1, 2))) for _ in range(9)]
+    streaks = [(rnd.uniform(WX0, WX1), rnd.uniform(WY0, FLOOR), rnd.choice((3, 4, 5))) for _ in range(150)]
+    span_x, span_y = WX1 - WX0, FLOOR - WY0
+    ims = []
+    for f in range(frames):
+        px = dict(base)
+        px.update(out)
+        # falling rain (moves a whole window height per loop, slanted)
+        for sx, sy, L in streaks:
+            y0 = (sy - WY0 + f * span_y / frames) % span_y + WY0
+            x0 = (sx - WX0 + f * 16 / frames) % span_x + WX0
+            for k in range(L):
+                x, y = int(x0 + k * 0.33), int(y0 + k)
+                if WX0 <= x < WX1 and WY0 <= y < FLOOR:
+                    px[(x, y)] = mix(px[(x, y)], rgb('#eef4ee'), 0.55 if k else 0.3)
+        for x, y in drops:
+            px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.6)
+            if (x, y + 1) in out: px[(x, y + 1)] = mix(px[(x, y + 1)], rgb('#1e2a20'), 0.15)
+        for tx, ty, sp in trickles:
+            yy = (ty - WY0 + f * sp * span_y / frames / 3) % span_y + WY0
+            for k in range(4):
+                y = int(yy) - k
+                if WY0 <= y < FLOOR: px[(tx, y)] = mix(px[(tx, y)], rgb('#e8f0e8'), 0.5 - k * 0.1)
+        px.update(frame)
+        px.update(refl)
+        for p_, a in shadow.items(): px[p_] = mix(px[p_], rgb('#141614'), a)
+        px.update(mouse)
+        px.update(mugg)
+        # steam from the mug, drifting
+        for k, (dx, dy) in enumerate([(0, 0), (1, -1), (1, -2), (0, -3), (0, -4), (1, -5)]):
+            ph = (k + f) % 6
+            if ph < 4: px[(88 + dx + (1 if f % 4 >= 2 else 0) * (k % 2), 59 + dy)] = mix(px[(88 + dx, 59 + dy)], rgb('#d9dde0'), 0.7 - ph * 0.12)
+        im = Image.new('RGB', (W, H))
+        for (x, y), c in px.items():
+            if 0 <= x < W and 0 <= y < H: im.putpixel((x, y), c)
+        ims.append(im)
+    return ims
+
+
 def preview(seq, path, scale=6, cols=8):
     ims = [im for im, _ in crop(seq, 240)]
     w = ims[0].width
@@ -595,6 +752,16 @@ def preview(seq, path, scale=6, cols=8):
     for i, im in enumerate(ims):
         sheet.paste(im, ((i % cols) * w, (i // cols) * w), im)
     sheet.save(path)
+
+
+def save_anim(ims, path, k, ms):
+    """Opaque looping GIF with one shared adaptive palette."""
+    w, h = ims[0].size
+    strip = Image.new('RGB', (w, h * len(ims)))
+    for i, im in enumerate(ims): strip.paste(im, (0, i * h))
+    pal = strip.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    fr = [im.quantize(palette=pal, dither=Image.Dither.NONE).resize((w * k, h * k), Image.NEAREST) for im in ims]
+    fr[0].save(path, save_all=True, append_images=fr[1:], duration=ms, loop=0, optimize=False)
 
 
 def main(argv):
@@ -606,6 +773,10 @@ def main(argv):
         dst = os.path.join(new, name + '.gif')
         to_gif(fr, dst)
         print('%-8s %3d帧 %5.1fs %4dKB  %s' % (name, len(fr), sum(m for _, m in fr) / 1000, os.path.getsize(dst) // 1024, fr[0][0].size))
+    ims = rainy_window()
+    rp = os.path.join(out, '插画-雨天落地窗-1920x1080.png')
+    ims[0].resize((1920, 1080), Image.NEAREST).save(rp, optimize=True)
+    save_anim(ims, os.path.join(out, '插画-雨天落地窗-动图.gif'), 1920 // 128, 90)
     pic = os.path.join(out, '插画-草地晒太阳-1920x1080.png')
     picnic().save(pic, optimize=True)
     print(pic, os.path.getsize(pic) // 1024, 'KB')
@@ -616,4 +787,12 @@ def main(argv):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    if sys.argv[1] == 'rain':
+        ims = rainy_window()
+        ims[0].resize((1920, 1080), Image.NEAREST).save(sys.argv[2])
+    elif sys.argv[1] == 'back':
+        g = mouse_back(); im = Image.new('RGB', (34, 34), (40, 90, 50))
+        for (x, y), c in g.items(): im.putpixel((x + 4, y + 2), c)
+        im.resize((340, 340), Image.NEAREST).save(sys.argv[2])
+    else:
+        main(sys.argv[1:])
