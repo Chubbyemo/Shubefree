@@ -592,35 +592,46 @@ BACK, BACK_D, RIM = rgb('#56575b'), rgb('#444549'), rgb('#9fbb9b')
 
 
 def mouse_back():
-    """Back view, hugging its knees: one rounded silhouette, rim-lit by the window."""
-    def e(x, y, cx, cy, rx, ry):
-        return ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1
-    fill, part = {}, {}
-    for y in range(-2, 28):
-        for x in range(-3, 27):
-            if e(x, y, 11.5, 9.5, 9.6, 6.4): part[(x, y)] = 'head'
-            elif e(x, y, 3.2, 3.0, 3.4, 3.4) or e(x, y, 19.8, 3.0, 3.4, 3.4): part[(x, y)] = 'ear'
-            elif e(x, y, 11.5, 19.6, 9.2, 7.0): part[(x, y)] = 'body'
-            elif e(x, y, 1.8, 20.5, 2.1, 2.3) or e(x, y, 21.2, 20.5, 2.1, 2.3): part[(x, y)] = 'elbow'
-            else: continue
-            fill[(x, y)] = BACK
-    for fx in (4, 19):  # toes peeking out under the hunched back
-        for x in range(fx - 1, fx + 2):
-            if (x, 26) not in fill: fill[(x, 26)] = BACK_D; part[(x, 26)] = 'toe'
-    g = over(ring(fill), fill)
-    # creases: ear roots, the head resting on the knees, elbows
-    for (x, y), pt in part.items():
-        below, above = part.get((x, y + 1)), part.get((x, y - 1))
-        if pt == 'ear' and below == 'head': g[(x, y)] = OUT
-        if pt == 'head' and below in ('body',) and 5 <= x <= 18: g[(x, y)] = BACK_D
-        if pt == 'elbow' and part.get((x + (1 if x < 11 else -1), y)) == 'body': g[(x, y)] = BACK_D
-    # rim light along the outer top/side edge
-    for (x, y), c in list(g.items()):
-        if c == BACK and y < 17 and any((x + dx, y + dy) not in fill for dx, dy in ((0, -1), (-1, 0), (1, 0))):
+    """Back view: the original triangle head lowered onto the knees, a small rounded back, rim-lit."""
+    m = base_mouse()
+    DROP = 3
+    head = {}
+    for (x, y), c in m.items():
+        if y <= 14:
+            head[(x, y + DROP)] = OUT if c == OUT else BACK
+    body = {}
+    for y in range(14, 27):
+        for x in range(0, 24):
+            if ((x + 0.5 - 11.5) / 6.6) ** 2 + ((y + 0.5 - 21.4) / 4.9) ** 2 <= 1:
+                body[(x, y)] = BACK
+    for cx in (4.6, 18.4):  # elbows around the knees
+        for y in range(18, 23):
+            for x in range(1, 23):
+                if ((x + 0.5 - cx) / 1.8) ** 2 + ((y + 0.5 - 20.4) / 1.9) ** 2 <= 1:
+                    body[(x, y)] = BACK
+    for x in (7, 8, 15, 16):  # toes
+        body[(x, 26)] = BACK_D
+    g = over(ring(body), body)
+    for (x, y) in body:
+        for dx in (-1, 1):  # elbow creases
+            if 3 <= x <= 6 or 17 <= x <= 20:
+                pass
+    hfill = {p for p, c in head.items() if c != OUT}
+    for q in ring({p: 1 for p in hfill}):
+        if q not in head and q not in hfill and q not in body: g[q] = OUT
+    for p_, c in head.items():
+        g[p_] = BACK_D if (c == OUT and p_ in body) else c
+    for x in range(8, 16):  # where the head rests on the knees
+        if g.get((x, 18)) == BACK: g[(x, 18)] = BACK_D
+    # tail curling out on the floor to the right
+    for q in line((17, 25), (20, 26)) + line((20, 26), (23, 25)) + line((23, 25), (24, 23)) + line((24, 23), (23, 21)):
+        if q not in body: g[q] = OUT
+    # rim light on the outer upper edges
+    fill = {p for p, c in g.items() if c in (BACK,)}
+    for (x, y) in list(fill):
+        if y < 21 and any((x + dx, y + dy) not in g for dx, dy in ((0, -2), (-2, 0), (2, 0))) and \
+           any(g.get((x + dx, y + dy)) == OUT for dx, dy in ((0, -1), (-1, 0), (1, 0))):
             g[(x, y)] = RIM
-    # tail curling out on the floor
-    for q in line((14, 26), (18, 27)) + line((18, 27), (23, 27)) + line((23, 27), (26, 26)) + line((26, 26), (27, 24)):
-        if q not in fill: g[q] = OUT
     return g
 
 
@@ -645,33 +656,74 @@ def rainy_window(frames=8):
     for y in range(FLOOR, H):
         if (y - FLOOR) % 4 == 3:
             for x in range(W): base[(x, y)] = rgb('#3a2f27')
-    # outside: misty sky, then layers of trees filling the glass
+    # outside: a deep, dense wood, every tree its own colour, trunks and branches showing
     out = {}
     for y in range(WY0, FLOOR):
         for x in range(WX0, WX1):
-            out[(x, y)] = mix(rgb('#cfdccd'), rgb('#a9c2a5'), (y - WY0) / (FLOOR - WY0))
-    layers = [('#9dbb95', '#b3ccaa', 3, 5.5, 8), ('#7fab76', '#97bf8a', 7, 6, 10), ('#6f9f68', '#88b37c', 13, 6, 13),
-              ('#4a8248', '#63985a', 22, 7, 16), ('#33683a', '#4a8046', 32, 8, 22)]
-    for li, (dark, light, top, r, n) in enumerate(layers):
-        blobs = [(WX0 - 6 + i * (WX1 - WX0 + 12) / n + rnd.uniform(-2.5, 2.5), top + rnd.uniform(-3, 3), r * rnd.uniform(0.8, 1.3)) for i in range(n + 1)]
-        for x in range(WX0, WX1):
-            cx_ = x + 0.5
-            cands = [(b[1] - math.sqrt(b[2] ** 2 - (cx_ - b[0]) ** 2), b) for b in blobs if abs(cx_ - b[0]) < b[2]]
-            if not cands: continue
-            ytop, (bx, by, br) = min(cands)
-            for y in range(max(WY0, int(math.ceil(ytop))), FLOOR):
-                depth = y - ytop
-                side = (cx_ - bx) / br  # light comes from the upper right
-                if depth < 1.5 + 1.2 * max(0, side): c = rgb(light)
-                elif depth < br * 0.9: c = rgb(dark)
-                else: c = mix(rgb(dark), rgb('#1f3d24'), min(0.45, (depth - br * 0.9) / (br * 3)))
-                out[(x, y)] = c
-        for _ in range(n * 5):  # leaf texture
-            x, y = rnd.randrange(WX0, WX1), rnd.randrange(max(WY0, top - 4), FLOOR)
-            if (x, y) in out: out[(x, y)] = mix(out[(x, y)], rgb(light), 0.5)
-    # rain haze over the trees
-    for p_, c in out.items():
-        out[p_] = mix(c, rgb('#c8d6c6'), 0.18)
+            out[(x, y)] = mix(rgb('#4f6d4f'), rgb('#132817'), (y - WY0) / (FLOOR - WY0))
+    PALS = [  # (shadow, mid, light)
+        ('#163d22', '#22582f', '#33733d'),   # deep green
+        ('#123630', '#1d4d43', '#2c6657'),   # blue-green
+        ('#2f3c16', '#475a22', '#62782f'),   # olive
+        ('#24451a', '#376424', '#4f8530'),   # leaf green
+        ('#0f3121', '#194832', '#266245'),   # emerald
+        ('#33451a', '#4e6b23', '#6d8f2e'),   # yellow-green
+    ]
+    BARK = [('#2a201a', '#3d2f25', '#56443a'), ('#26241f', '#38352e', '#4e4a40')]
+
+    def tree(cx, base, r, trunk_h, pal, bark, mist):
+        sh, md, lt = (rgb(c) for c in pal)
+        bd, bm, bl = (rgb(c) for c in bark)
+        fog = rgb('#7f9a80')
+        top = base - trunk_h
+        # trunk with a lit right edge, plus two branches reaching into the crown
+        tw = max(2, round(r / 4))
+        for y in range(top - r // 2, base):
+            for x in range(cx - tw // 2, cx - tw // 2 + tw):
+                c = bl if x == cx - tw // 2 + tw - 1 else (bd if x == cx - tw // 2 else bm)
+                if (x + y) % 5 == 0: c = bd  # bark grain
+                out[(x, y)] = mix(c, fog, mist)
+        for sgn in (-1, 1):
+            for q in line((cx, top + 2), (cx + sgn * r * 0.7, top - r * 0.6)):
+                out[q] = mix(bm, fog, mist)
+            for q in line((cx + sgn * r * 0.35, top - r * 0.15), (cx + sgn * r * 0.55, top + 1)):
+                out[q] = mix(bd, fog, mist)
+        # crown: a cluster of round clumps, lit from the upper right, with gaps that show branches
+        clumps = [(cx, top - r * 0.9, r * 0.75)]
+        for i in range(6):
+            a_ = -math.pi / 2 + (i - 2.5) * 0.62
+            clumps.append((cx + r * 0.75 * math.cos(a_), top - r * 0.75 + r * 0.6 * math.sin(a_) * 0.8, r * rnd.uniform(0.42, 0.55)))
+        clumps.sort(key=lambda c_: c_[1])
+        for X in range(int(cx - 2 * r), int(cx + 2 * r) + 1):
+            for Y in range(int(top - 2 * r), int(top + r * 0.5)):
+                for (bx, by, br) in reversed(clumps):
+                    d = math.hypot(X + 0.5 - bx, Y + 0.5 - by)
+                    if d <= br:
+                        lit = ((X + 0.5 - bx) * 0.6 - (Y + 0.5 - by)) / br
+                        c = lt if lit > 0.5 else md if lit > -0.35 else sh
+                        if d > br - 0.8 and lit < 0: c = mix(sh, rgb('#0b1a0f'), 0.3)
+                        out[(X, Y)] = mix(c, fog, mist)
+                        break
+        for _ in range(int(r * r * 0.5)):  # leaf flecks
+            X, Y = cx + rnd.randint(-r, r), int(top - r * 0.8) + rnd.randint(-r, r // 2)
+            if (X, Y) in out and rnd.random() < 0.5:
+                out[(X, Y)] = mix(lt if rnd.random() < 0.6 else sh, fog, mist)
+
+    pal_i = 0
+    def pick():
+        nonlocal pal_i
+        pal_i += 1
+        return PALS[(pal_i * 4 + rnd.randrange(2)) % len(PALS)], BARK[pal_i % 2]
+    rows = [  # (base y, radius, trunk height, spacing, mist)
+        (24, 5, 5, 9, 0.42), (31, 6, 6, 11, 0.28), (40, 8, 9, 14, 0.14), (52, 10, 12, 18, 0.04), (60, 12, 14, 24, 0.0)]
+    for base_y, r, th, sp, mist in rows:
+        x = WX0 - rnd.randint(0, sp // 2)
+        while x < WX1 + sp:
+            p_, b_ = pick()
+            tree(x, base_y + rnd.randint(-2, 2), round(r * rnd.uniform(0.85, 1.15)), th + rnd.randint(-1, 2), p_, b_, mist)
+            x += sp + rnd.randint(-2, 3)
+    # keep only what is behind the glass, then a light veil of rain
+    out = {p_: mix(mix(c, rgb('#0d1f12'), 0.16), rgb('#9fb59f'), 0.06) for p_, c in out.items() if WX0 <= p_[0] < WX1 and WY0 <= p_[1] < FLOOR}
     # window frame: outer frame, two mullions, a transom near the top
     frame = {}
     for y in range(WY0 - 2, FLOOR + 1):
@@ -693,11 +745,11 @@ def rainy_window(frames=8):
                 src = frame.get((sx, src_y)) or out.get((sx, src_y))
                 if src: refl[(x, y)] = mix(base[(x, y)], src, t)
     # the mouse, centred low, and its soft shadow towards us
-    mouse = shift(mouse_back(), 52, 38)
+    mouse = shift(mouse_back(), 52, 39)
     shadow = {}
     for y in range(64, 70):
         for x in range(46, 84):
-            if ((x + 0.5 - 64) / 17) ** 2 + ((y + 0.5 - 66) / 3.2) ** 2 <= 1:
+            if ((x + 0.5 - 64) / 12) ** 2 + ((y + 0.5 - 66) / 3.2) ** 2 <= 1:
                 shadow[(x, y)] = 0.35
     # a mug of something warm next to it
     mug = {(x, y): rgb('#e9e4dc') for x in range(86, 90) for y in range(61, 65)}
