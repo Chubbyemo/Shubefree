@@ -602,15 +602,8 @@ def mouse_back():
     body = {}
     for y in range(14, 27):
         for x in range(0, 24):
-            if ((x + 0.5 - 11.5) / 6.6) ** 2 + ((y + 0.5 - 21.4) / 4.9) ** 2 <= 1:
+            if ((x + 0.5 - 11.5) / 4.7) ** 2 + ((y + 0.5 - 21.6) / 4.7) ** 2 <= 1:
                 body[(x, y)] = BACK
-    for cx in (4.6, 18.4):  # elbows around the knees
-        for y in range(18, 23):
-            for x in range(1, 23):
-                if ((x + 0.5 - cx) / 1.8) ** 2 + ((y + 0.5 - 20.4) / 1.9) ** 2 <= 1:
-                    body[(x, y)] = BACK
-    for x in (7, 8, 15, 16):  # toes
-        body[(x, 26)] = BACK_D
     g = over(ring(body), body)
     for (x, y) in body:
         for dx in (-1, 1):  # elbow creases
@@ -624,7 +617,7 @@ def mouse_back():
     for x in range(8, 16):  # where the head rests on the knees
         if g.get((x, 18)) == BACK: g[(x, 18)] = BACK_D
     # tail curling out on the floor to the right
-    for q in line((17, 25), (20, 26)) + line((20, 26), (23, 25)) + line((23, 25), (24, 23)) + line((24, 23), (23, 21)):
+    for q in line((15, 25), (19, 26)) + line((19, 26), (22, 25)) + line((22, 25), (23, 23)) + line((23, 23), (22, 21)):
         if q not in body: g[q] = OUT
     # rim light on the outer upper edges
     fill = {p for p, c in g.items() if c in (BACK,)}
@@ -677,7 +670,7 @@ def rainy_window(frames=8):
         fog = rgb('#7f9a80')
         top = base - trunk_h
         # trunk with a lit right edge, plus two branches reaching into the crown
-        tw = max(2, round(r / 4))
+        tw = max(2, round(r / 3.2))
         for y in range(top - r // 2, base):
             for x in range(cx - tw // 2, cx - tw // 2 + tw):
                 c = bl if x == cx - tw // 2 + tw - 1 else (bd if x == cx - tw // 2 else bm)
@@ -709,14 +702,32 @@ def rainy_window(frames=8):
             if (X, Y) in out and rnd.random() < 0.5:
                 out[(X, Y)] = mix(lt if rnd.random() < 0.6 else sh, fog, mist)
 
+    def undergrowth():
+        """Ferns and low bushes along the bottom of the glass."""
+        for _ in range(46):
+            bx, by = rnd.uniform(WX0 - 4, WX1 + 4), rnd.uniform(FLOOR - 5, FLOOR + 2)
+            br = rnd.uniform(2.5, 4.5)
+            pal = rgb(rnd.choice(['#1d4a26', '#245a2c', '#2f6a33', '#1a4135']))
+            for X in range(int(bx - br) - 1, int(bx + br) + 2):
+                for Y in range(int(by - br) - 1, int(by + 1)):
+                    d = math.hypot(X + 0.5 - bx, (Y + 0.5 - by) * 1.3)
+                    if d <= br:
+                        out[(X, Y)] = mix(pal, rgb('#4d8a48'), 0.5) if (Y + 0.5 - by) * 1.3 < -br * 0.6 else pal
+            for k in range(3):  # fern fronds
+                fx = bx + rnd.uniform(-br, br)
+                for q in line((fx, by - br * 0.4), (fx + rnd.choice((-2, 2)), by - br - 2)):
+                    out[q] = rgb('#3e7a3c')
+
     pal_i = 0
     def pick():
         nonlocal pal_i
         pal_i += 1
         return PALS[(pal_i * 4 + rnd.randrange(2)) % len(PALS)], BARK[pal_i % 2]
-    rows = [  # (base y, radius, trunk height, spacing, mist)
-        (24, 5, 5, 9, 0.42), (31, 6, 6, 11, 0.28), (40, 8, 9, 14, 0.14), (52, 10, 12, 18, 0.04), (60, 12, 14, 24, 0.0)]
+    rows = [  # (base y, radius, trunk height, spacing, mist): deep in the wood, big trees close by
+        (26, 8, 6, 12, 0.32), (38, 11, 10, 16, 0.16), (52, 13, 16, 21, 0.06), (74, 16, 40, 34, 0.0)]
     for base_y, r, th, sp, mist in rows:
+        if base_y > FLOOR:
+            undergrowth()
         x = WX0 - rnd.randint(0, sp // 2)
         while x < WX1 + sp:
             p_, b_ = pick()
