@@ -592,39 +592,33 @@ BACK, BACK_D, RIM = rgb('#56575b'), rgb('#444549'), rgb('#9fbb9b')
 
 
 def mouse_back():
-    """Back view: the original triangle head lowered onto the knees, a small rounded back, rim-lit."""
+    """Back view in the original style: the same triangle head and ears seen from behind
+    (no face), the same small narrow body with no limbs, and the curly tail."""
     m = base_mouse()
-    DROP = 3
-    head = {}
+    # head: keep the outline and ear structure, the back of the head is plain fur
+    g = {}
+    face = {(x, y) for x in range(5, 18) for y in range(5, 14)}
     for (x, y), c in m.items():
-        if y <= 14:
-            head[(x, y + DROP)] = OUT if c == OUT else BACK
+        if y > 13 or (x >= 18 and y >= 10): continue
+        if c == OUT and (x, y) in face and 0 < x < 22:
+            # drop eyes/brows, keep only the silhouette edge
+            if all((x + dx, y + dy) in m for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1))):
+                g[(x, y)] = BODY; continue
+        g[(x, y)] = BODY if c in (LIGHT, PINK) and y > 3 else c
+    for (x, y), c in list(g.items()):  # back of the ears a touch darker
+        if c == LIGHT: g[(x, y)] = BODY
+    # body: narrow like the original, no arms or feet, sitting
+    rows = {13: (7, 15), 14: (7, 15), 15: (7, 15), 16: (6, 16), 17: (5, 17), 18: (5, 17),
+            19: (5, 17), 20: (5, 17), 21: (6, 16), 22: (7, 15)}
     body = {}
-    for y in range(14, 27):
-        for x in range(0, 24):
-            if ((x + 0.5 - 11.5) / 4.7) ** 2 + ((y + 0.5 - 21.6) / 4.7) ** 2 <= 1:
-                body[(x, y)] = BACK
-    g = over(ring(body), body)
-    for (x, y) in body:
-        for dx in (-1, 1):  # elbow creases
-            if 3 <= x <= 6 or 17 <= x <= 20:
-                pass
-    hfill = {p for p, c in head.items() if c != OUT}
-    for q in ring({p: 1 for p in hfill}):
-        if q not in head and q not in hfill and q not in body: g[q] = OUT
-    for p_, c in head.items():
-        g[p_] = BACK_D if (c == OUT and p_ in body) else c
-    for x in range(8, 16):  # where the head rests on the knees
-        if g.get((x, 18)) == BACK: g[(x, 18)] = BACK_D
-    # tail curling out on the floor to the right
-    for q in line((15, 25), (19, 26)) + line((19, 26), (22, 25)) + line((22, 25), (23, 23)) + line((23, 23), (22, 21)):
+    for y, (x0, x1) in rows.items():
+        for x in range(x0 + 1, x1): body[(x, y)] = BODY
+    for q in ring(body):
+        if q not in g or q[1] > 12: g[q] = OUT
+    for q, c in body.items(): g[q] = c
+    # tail: curls out from the bottom to the right, like the original
+    for q in line((15, 22), (18, 23)) + line((18, 23), (21, 22)) + line((21, 22), (22, 20)) + line((22, 20), (21, 18)):
         if q not in body: g[q] = OUT
-    # rim light on the outer upper edges
-    fill = {p for p, c in g.items() if c in (BACK,)}
-    for (x, y) in list(fill):
-        if y < 21 and any((x + dx, y + dy) not in g for dx, dy in ((0, -2), (-2, 0), (2, 0))) and \
-           any(g.get((x + dx, y + dy)) == OUT for dx, dy in ((0, -1), (-1, 0), (1, 0))):
-            g[(x, y)] = RIM
     return g
 
 
@@ -756,7 +750,7 @@ def rainy_window(frames=8):
                 src = frame.get((sx, src_y)) or out.get((sx, src_y))
                 if src: refl[(x, y)] = mix(base[(x, y)], src, t)
     # the mouse, centred low, and its soft shadow towards us
-    mouse = shift(mouse_back(), 52, 39)
+    mouse = shift(mouse_back(), 53, 42)
     shadow = {}
     for y in range(64, 70):
         for x in range(46, 84):
@@ -836,10 +830,9 @@ def main(argv):
         dst = os.path.join(new, name + '.gif')
         to_gif(fr, dst)
         print('%-8s %3d帧 %5.1fs %4dKB  %s' % (name, len(fr), sum(m for _, m in fr) / 1000, os.path.getsize(dst) // 1024, fr[0][0].size))
-    ims = rainy_window()
+    ims = rainy_window(frames=1)
     rp = os.path.join(out, '插画-雨天落地窗-1920x1080.png')
     ims[0].resize((1920, 1080), Image.NEAREST).save(rp, optimize=True)
-    save_anim(ims, os.path.join(out, '插画-雨天落地窗-动图.gif'), 1920 // 128, 90)
     pic = os.path.join(out, '插画-草地晒太阳-1920x1080.png')
     picnic().save(pic, optimize=True)
     print(pic, os.path.getsize(pic) // 1024, 'KB')
