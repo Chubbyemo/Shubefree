@@ -808,119 +808,253 @@ FLAGS = [rgb('#2f6fd0'), rgb('#f4f4f0'), rgb('#d63a32'), rgb('#3f9d4a'), rgb('#f
 
 
 def tibetan_mouse():
-    """The original front-facing mouse, same body, dressed in a chuba with a khata."""
-    m = with_eyes(base_mouse(), 'dot')
-    g = {}
-    for (x, y), c in m.items():
-        if c == OUT: g[(x, y)] = c; continue
-        if y == 4 and 4 <= x <= 19: c = TASSEL               # Khampa red tassel round the head
-        elif y in (15, 16): c = KHATA                        # khata round the neck
-        elif y in (17, 18) and c == PINK: c = KHATA
-        elif 18 <= y <= 22 and c == BODY: c = SASH if (y == 22 and x in (9, 16)) else ROBE
-        elif y in (20, 21) and c == LIGHT: c = ROBE_L
-        elif y == 22 and c == LIGHT: c = SASH
-        elif y == 23 and c == LIGHT: c = FLAGS[x % 5]         # pulu stripes at the hem
-        elif y >= 24 and c == BODY: c = BOOT
-        g[(x, y)] = c
-    g[(12, 20)] = SASH; g[(13, 21)] = SASH                   # gold trim where the robe crosses over
-    for p in ((2, 6), (2, 7), (1, 8), (2, 8), (3, 8)): g[p] = TASSEL   # the tassel hanging by the ear
-    for p in ((5, 9), (6, 9), (13, 9), (14, 9)): g[p] = CHEEK         # high-altitude red cheeks
+    """The original front-facing mouse with an unchanged silhouette, dressed in a chuba and a khata.
+
+    Pixel map of the torso (x 7..16): arms run down x8 / x15 with their inner line at x9 / x14,
+    the belly is x10..13, the hem row is y23 and the feet are y24.
+    """
+    g = with_eyes(base_mouse(), 'dot')   # eyes at x7 and x15, face centre x11
+    # Khampa red tassel band just under the crown, between the ears
+    for x in range(6, 18): g[(x, 4)] = TASSEL
+    for p in ((2, 7), (2, 8), (2, 9), (1, 10), (2, 10), (3, 10)): g[p] = TASSEL
+    # high-altitude rosy cheeks, mirrored about the face centre
+    for p in ((5, 9), (6, 9), (16, 9), (17, 9)): g[p] = CHEEK
+    # torso: robe everywhere inside the outline
+    for y in range(17, 23):
+        for x in range(8, 16):
+            if g.get((x, y)) not in (None, OUT): g[(x, y)] = ROBE
+    for y in (19, 20, 21):  # lighter front panel between the arms
+        for x in (11, 12):
+            g[(x, y)] = ROBE_L
+    g[(11, 19)] = ROBE; g[(12, 19)] = ROBE
+    # khata: a loop under the chin, two ends hanging down over the robe
+    for x in range(10, 14): g[(x, 17)] = KHATA
+    for x in range(10, 14): g[(x, 18)] = KHATA
+    for y in range(19, 23): g[(10, y)] = KHATA; g[(13, y)] = KHATA
+    g[(9, 18)] = ROBE; g[(14, 18)] = ROBE
+    # sash and cuffs
+    g[(11, 22)] = SASH; g[(12, 22)] = SASH; g[(8, 22)] = SASH; g[(15, 22)] = SASH
+    # pulu stripes at the hem and boots
+    for x, c in zip(range(10, 14), (FLAGS[2], FLAGS[3], FLAGS[4], FLAGS[0])): g[(x, 23)] = c
+    for (x, y), c in list(g.items()):
+        if y >= 24 and c == BODY: g[(x, y)] = BOOT
     return g
+
+
+BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+
+
+def pick(pal, v, x, y, dither=0.8):
+    """Choose from a dark->light palette with ordered dithering between neighbouring tones."""
+    v = min(max(v, 0.0), 1.0) * (len(pal) - 1)
+    i = int(v)
+    if i < len(pal) - 1 and v - i > 0.5 + dither * ((BAYER[y % 4][x % 4] + 0.5) / 16 - 0.5):
+        i += 1
+    return pal[i]
+
+
+def vnoise(w, h, sx, sy, seed, octaves=4):
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    out = np.zeros((h, w)); amp = tot = 0.0; amp = 1.0
+    for o in range(octaves):
+        f = 2 ** o
+        gw, gh = int(w * f / sx) + 3, int(h * f / sy) + 3
+        grid = rng.random((gh, gw))
+        xs, ys = np.arange(w) * f / sx, np.arange(h) * f / sy
+        x0, y0 = xs.astype(int), ys.astype(int)
+        fx, fy = xs - x0, ys - y0
+        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+        a = grid[np.ix_(y0, x0)]; b = grid[np.ix_(y0, x0 + 1)]
+        c = grid[np.ix_(y0 + 1, x0)]; d = grid[np.ix_(y0 + 1, x0 + 1)]
+        top = a + (b - a) * fx[None, :]; bot = c + (d - c) * fx[None, :]
+        out += amp * (top + (bot - top) * fy[:, None]); tot += amp; amp *= 0.5
+    return out / tot
+
+
+SNOW = [rgb(h) for h in ('#5f7396', '#7d91b3', '#9eb1cf', '#bccbe2', '#d8e2f0', '#edf2f9', '#ffffff')]
+ROCK = [rgb(h) for h in ('#2c3038', '#3d424d', '#535967', '#6e7482', '#8b909c')]
+
+
+def relief(W, H, ctrl, ridges, seed, haze, sky_at):
+    """Shade a mountain from a height field: ridges are (x0, y0, x1, y1, height, steep)."""
+    import numpy as np
+    X, Y = np.meshgrid(np.arange(W) + 0.5, np.arange(H) + 0.5)
+    cx, cy = zip(*ctrl)
+    jag = (vnoise(W, 1, 2.5, 1, seed + 1)[0] - 0.5) * 1.6
+    top = np.interp(np.arange(W) + 0.5, cx, cy) + jag
+    z = np.full((H, W), -1e9)
+    for x0, y0, x1, y1, hgt, st in ridges:
+        t = np.clip((Y - y0) / (y1 - y0), 0, None)
+        rx = x0 + (x1 - x0) * t
+        zz = hgt - np.abs(X - rx) * st + 0.55 * (Y - y0)
+        zz[Y < y0 - 1] = -1e9
+        z = np.maximum(z, zz)
+    streak = vnoise(W, H, 3.0, 11.0, seed + 2)
+    rn = 1 - np.abs(2 * streak - 1)
+    fine = vnoise(W, H, 1.6, 4.0, seed + 3)
+    z = z + 2.4 * rn + 0.9 * fine
+    gy, gx = np.gradient(z)
+    n = np.stack([-gx, -gy, np.ones_like(z)])
+    n /= np.linalg.norm(n, axis=0)
+    L = np.array([-0.72, -0.5, 0.48]); L /= np.linalg.norm(L)
+    lum = np.clip((n * L[:, None, None]).sum(0), 0, 1)
+    depth = Y - top[None, :]
+    rockm = ((rn > 0.86) & (depth > 3)) | ((fine > 0.78) & (depth > 6) & (gx > 0.3))
+    px = {}
+    for y in range(H):
+        for x in range(W):
+            if Y[y, x] < top[x]: continue
+            v = 0.08 + 0.95 * lum[y, x]
+            c = pick(ROCK, v * 0.9, x, y) if rockm[y, x] else pick(SNOW, v, x, y)
+            px[(x, y)] = mix(c, sky_at(y), haze + 0.25 * max(0, min(1, (y - 30) / 25)))
+    return px
+
+
+def cloud_bank(W, puffs, base_y, seed):
+    """Sunlit cumulus puffs (lit from the upper left) merging into a flat sea below base_y."""
+    CL = [rgb(h) for h in ('#9fb0c6', '#bfcbdb', '#dbe3ee', '#eef2f8', '#ffffff')]
+    px = {}
+    rnd = random.Random(seed)
+    for cx, cy, r in puffs:
+        for y in range(int(cy - r) - 1, int(cy + r) + 2):
+            for x in range(int(cx - r) - 1, int(cx + r) + 2):
+                dx, dy = (x + 0.5 - cx) / r, (y + 0.5 - cy) / r
+                d2 = dx * dx + dy * dy
+                if d2 > 1 or not 0 <= x < W: continue
+                nz = math.sqrt(1 - d2)
+                v = 0.25 + 0.75 * max(0, (-0.6 * dx - 0.6 * dy + 0.5 * nz))
+                px[(x, y)] = pick(CL, v, x, y)
+    for x in range(W):
+        for y in range(base_y, base_y + 8):
+            if (x, y) not in px: px[(x, y)] = pick(CL, 0.55 - (y - base_y) * 0.03, x, y)
+    return px
 
 
 def gongga():
     """A souvenir photo: the mouse in Tibetan dress under prayer flags, Minya Konka behind."""
     W, H = 128, 72
     rnd = random.Random(5)
+    SKY = [rgb(h) for h in ('#1b4a96', '#2259ab', '#2c6ac0', '#3d7fd0', '#5896dc', '#78aee6', '#9cc6ef', '#bcdaf5')]
+
+    def sky_at(y):
+        return SKY[min(len(SKY) - 1, int(y / 50 * (len(SKY) - 1)))]
     px = {}
-    for y in range(H):  # deep high-altitude sky
-        c = mix(rgb('#1f5fb8'), rgb('#a9d2f0'), min(1, y / 44) ** 1.3)
-        for x in range(W): px[(x, y)] = c
-    # thin clouds
-    for cx, cy, w in ((22, 12, 18), (104, 9, 14), (60, 30, 30)):
-        for x in range(cx - w, cx + w):
-            for y in range(cy - 2, cy + 2):
-                if abs(x - cx) / w + abs(y - cy) / 2.6 < 1 and 0 <= x < W:
-                    px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.55)
-    # back ranges
-    def ridge(peaks, top_col, side_col, base_y, rock):
+    for y in range(H):
         for x in range(W):
-            h = max(py + abs(x - pxx) * sl for pxx, py, sl in [(p[0], p[1], p[2]) for p in peaks] if True) if False else \
-                min(py + abs(x - pxx) * sl for pxx, py, sl in peaks)
-            for y in range(int(h), base_y):
-                left = min(peaks, key=lambda p: p[1] + abs(x - p[0]) * p[2])
-                lit = x <= left[0]
-                c = top_col if lit else side_col
-                if not lit and (x + y // 2) % 7 == 0 and y > h + 4: c = mix(c, rock, 0.6)
-                px[(x, y)] = c
-    ridge([(10, 30, 0.55), (40, 33, 0.5), (118, 28, 0.6)], rgb('#dfe8f3'), rgb('#9fb2cc'), 50, rgb('#5b6678'))
-    # Minya Konka: a steep pyramid with a sharp summit
-    PX, PY = 84, 4
-    for x in range(40, 128):
-        dl, dr = PX - x, x - PX
-        top = PY + (dl * 1.05 + (dl / 22) ** 2 * 6 if x <= PX else dr * 0.95)
-        for y in range(max(int(top), 0), 52):
-            if x <= PX:
-                c = rgb('#f6f9fd') if (y - top) < 14 else rgb('#e4ecf6')
-            else:
-                c = rgb('#b4c6de') if (y - top) < 10 else rgb('#93a8c6')
-            # rock bands and couloirs
-            if (x > PX and (x - y // 2) % 9 == 0 and y > 12) or (x <= PX and (x + y // 3) % 11 == 0 and y > 22 and (y - top) > 6):
-                c = mix(c, rgb('#4c5566'), 0.55)
-            if x == PX or (x == PX + 1 and y > 8):
-                c = mix(c, rgb('#ffffff'), 0.6)
-            px[(x, y)] = c
-    # summit plume of spindrift
-    for k in range(9):
-        x, y = PX + 1 + k, PY - 1 + k // 3
-        if 0 <= y: px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.5 - k * 0.04)
-    # cloud sea along the foot
+            px[(x, y)] = pick(SKY, y / 50, x, y, 1.0)
+    # a few high streaks of cirrus
+    for cx, cy, w in ((20, 9, 16), (112, 6, 12), (52, 14, 9)):
+        for x in range(cx - w, cx + w):
+            k = 1 - abs(x - cx) / w
+            for y in (cy, cy + (1 if x % 7 < 3 else 0)):
+                if 0 <= x < W: px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.45 * k)
+    # distant ranges either side, hazier
+    far = relief(W, H, [(0, 33), (8, 27), (14, 29), (22, 25), (30, 31), (40, 35), (48, 36), (128, 36)],
+                 [(8, 27, 2, 50, 20, 0.8), (22, 25, 26, 50, 20, 0.8)], 11, 0.32, sky_at)
+    far2 = relief(W, H, [(90, 40), (104, 30), (112, 26), (118, 29), (128, 27)],
+                  [(112, 26, 116, 50, 20, 0.8), (128, 26, 124, 50, 18, 0.8)], 12, 0.32, sky_at)
+    px.update(far); px.update(far2)
+    # Minya Konka: a sharp pyramid with a central buttress and two shoulders
+    ctrl = [(36, 46), (46, 40), (54, 34), (61, 29), (66, 24), (71, 19), (76, 14), (80, 10), (83, 7), (85, 4.5),
+            (86.5, 3.6), (88, 4.6), (91, 7.5), (95, 11), (99, 14.5), (103, 17), (108, 19), (113, 22), (119, 27), (125, 32), (130, 34)]
+    main = relief(W, H, ctrl, [(86.5, 3.6, 78, 50, 40, 1.05), (66, 24, 56, 50, 30, 0.9), (103, 17, 112, 50, 32, 0.95)],
+                  7, 0.0, sky_at)
+    px.update(main)
+    # spindrift blowing off the summit
+    for k in range(10):
+        for x, y in ((88 + k, 3 + k // 4), (88 + k, 4 + k // 3)):
+            px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.5 - k * 0.045)
+    # a ribbon of cloud across the left shoulder
+    for x in range(44, 72):
+        k = 1 - abs(x - 58) / 14
+        for y in (31, 32):
+            px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.55 * k * (0.6 if y == 32 else 1))
+    # cloud sea filling the valleys
+    puffs = [(x, 47 + 1.5 * math.sin(x * 0.7), 3.2 + 2.2 * abs(math.sin(x * 1.3))) for x in range(-2, 132, 5)]
+    px.update(cloud_bank(W, puffs, 48, 3))
+    # foreground meadow, rising to the left where the mani pile sits
+    GR = [rgb(h) for h in ('#33451f', '#435a26', '#56702e', '#6b8737', '#86a043', '#a5b856')]
+    gtop = {}
     for x in range(W):
-        for y in range(44, 52):
-            t = 0.5 + 0.4 * math.sin(x / 5.0) * math.cos(y / 2.0)
-            if y > 46 + 2 * math.sin(x / 7.0): px[(x, y)] = mix(px[(x, y)], rgb('#f2f5f9'), max(0, min(1, t)))
-    # foreground alpine meadow and rocks
+        t = 53 + 3 * math.sin(x / 15.0 + 0.6) + 1.2 * math.sin(x / 5.1) - max(0, (30 - x)) * 0.12
+        gtop[x] = int(t)
+    grass_n = vnoise(W, H, 2.0, 1.2, 21)
     for x in range(W):
-        top = 52 + int(3 * math.sin(x / 13.0) + 2 * math.sin(x / 5.3))
-        for y in range(top, H):
-            d = (y - top) / 16
-            c = mix(rgb('#7a8a3e'), rgb('#4e5a2a'), min(1, d))
-            if rnd.random() < 0.12: c = mix(c, rgb('#b3a35a'), 0.5)
-            px[(x, y)] = c
-    for cx, cy, rr in ((100, 64, 5), (112, 60, 3), (8, 66, 4)):
-        for x in range(cx - rr, cx + rr + 1):
-            for y in range(cy - rr, cy + 2):
-                if ((x - cx) / rr) ** 2 + ((y - cy) / rr) ** 2 <= 1 and 0 <= x < W:
-                    px[(x, y)] = rgb('#8b8f94') if x < cx else rgb('#6b6f75')
-    # mani stone pile with a flag pole on the left
-    POLE_X = 14
-    for y in range(8, 64): px[(POLE_X, y)] = rgb('#5b3b22')
-    for i, (x0, x1, y) in enumerate(((7, 22, 63), (8, 21, 62), (9, 20, 61), (10, 19, 60), (11, 17, 59), (12, 16, 58))):
-        for x in range(x0, x1): px[(x, y)] = rgb('#a5a29c') if (x + i) % 4 else rgb('#7c7a76')
-    px[(13, 60)] = rgb('#c9b65a'); px[(17, 62)] = rgb('#c9b65a')
-    # strings of prayer flags fanning out from the pole
-    flags = {}
-    for (x1, y1, sag) in ((128, 16, 7), (128, 32, 6), (128, 50, 4)):
-        n = int(math.hypot(x1 - POLE_X, y1 - 8))
-        k = 0
-        for i in range(n):
+        for y in range(gtop[x], H):
+            d = (y - gtop[x])
+            v = 0.85 - d * 0.035 + (grass_n[y, x] - 0.5) * 0.5
+            if d == 0: v = 0.98
+            px[(x, y)] = pick(GR, v, x, y)
+        # tufts poking above the ridge line
+        if rnd.random() < 0.35: px[(x, gtop[x] - 1)] = GR[4]
+    for _ in range(70):  # grass blades and tiny flowers
+        x = rnd.randrange(W); y = rnd.randrange(gtop[x] + 2, H)
+        px[(x, y)] = GR[5] if y < 66 else GR[4]
+        if y - 1 > gtop[x]: px[(x, y - 1)] = GR[3]
+    for _ in range(26):
+        x = rnd.randrange(W); y = rnd.randrange(gtop[x] + 2, H - 1)
+        px[(x, y)] = rnd.choice((rgb('#f2d54a'), rgb('#f6f2e4'), rgb('#b48ad6')))
+
+    def stone(cx, cy, rx, ry, light='#a7a9ad', mid='#85888e', dark='#5e6168'):
+        cells = {(x, y) for x in range(cx - rx, cx + rx + 1) for y in range(cy - ry, cy + ry + 1)
+                 if ((x + 0.5 - cx - 0.5) / (rx + 0.5)) ** 2 + ((y + 0.5 - cy - 0.5) / (ry + 0.5)) ** 2 <= 1}
+        for (x, y) in cells:
+            u = (x - cx) / max(rx, 1) + (y - cy) / max(ry, 1)
+            px[(x, y)] = rgb(light) if u < -0.6 else rgb(mid) if u < 0.5 else rgb(dark)
+        for q in ring({c: 1 for c in cells}):
+            if q not in cells and q[1] <= cy + ry: px[q] = rgb('#2b2d32')
+    # rocks in the meadow
+    stone(104, 63, 5, 3); stone(113, 60, 3, 2); stone(4, 67, 4, 3); stone(88, 69, 2, 1)
+    # mani stone pile
+    for cx, cy, rx, ry in ((9, 63, 3, 2), (15, 63, 3, 2), (21, 63, 3, 2), (12, 60, 3, 2), (18, 60, 3, 2), (15, 57, 3, 2)):
+        stone(cx, cy, rx, ry)
+    for p, c in (((11, 63), '#f6f2e4'), ((16, 60), '#d6c65a'), ((20, 63), '#6fb2c9'), ((14, 57), '#f6f2e4')):
+        px[p] = rgb(c)  # painted mantra stones
+    # flag pole
+    POLE_X, POLE_TOP = 15, 6
+    for y in range(POLE_TOP, 56):
+        px[(POLE_X, y)] = rgb('#6b4428'); px[(POLE_X + 1, y)] = rgb('#3f2615')
+    px[(POLE_X, POLE_TOP - 1)] = rgb('#f2c230'); px[(POLE_X + 1, POLE_TOP - 1)] = rgb('#c99a1c')
+    px[(POLE_X, POLE_TOP - 2)] = rgb('#f2c230')
+
+    # strings of prayer flags, flags hanging below the cord, fluttering to the right
+    def flag_string(x0, y0, x1, y1, sag, start):
+        pts = []
+        n = int(abs(x1 - x0)) * 2
+        for i in range(n + 1):
             t = i / n
-            x = POLE_X + (x1 - POLE_X) * t
-            y = 8 + (y1 - 8) * t + sag * 4 * t * (1 - t)
-            xi, yi = int(x), int(y)
-            flags[(xi, yi)] = rgb('#d8d2c4')
-            if i % 4 == 2:
-                col = FLAGS[k % 5]; k += 1
-                for dx in range(3):
-                    for dy in range(1, 4):
-                        flags[(xi + dx - 1, yi + dy)] = col if (dx, dy) != (2, 3) else mix(col, rgb('#000000'), 0.25)
-    for p, c in flags.items():
-        if 0 <= p[0] < W and 0 <= p[1] < H: px[p] = c
-    # the mouse, standing on the meadow, and its shadow
-    mouse = shift(tibetan_mouse(), 30, 42)
-    for x in range(36, 54):
-        for y in range(66, 69):
-            if ((x + 0.5 - 44.5) / 9) ** 2 + ((y + 0.5 - 67.2) / 1.6) ** 2 <= 1: px[(x, y)] = mix(px[(x, y)], rgb('#1c2210'), 0.4)
+            pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + sag * 4 * t * (1 - t)))
+        cord = {}
+        for x, y in pts: cord[(int(x), int(y))] = rgb('#4a3d30')
+        k = start
+        xs = sorted({int(x) for x, _ in pts})
+        step = 1 if x1 > x0 else -1
+        x = int(x0) + 2 * step
+        while (x1 - x) * step > 2:
+            yc = min(y for (cx, y) in cord if cx == x) if any(cx == x for cx, _ in cord) else None
+            if yc is None: break
+            col = FLAGS[k % 5]; k += 1
+            shade = mix(col, rgb('#000000'), 0.22)
+            print_ = mix(col, rgb('#000000'), 0.4) if col != FLAGS[1] else rgb('#b9b4a6')
+            for dx in range(3):
+                for dy in range(1, 5):
+                    xx = x + dx * step + (1 if dy >= 3 else 0)
+                    c = shade if (dy == 4 or dx == 2) else col
+                    if (dx, dy) == (1, 2): c = print_
+                    px[(xx, yc + dy)] = c
+            x += 4 * step
+        px.update(cord)
+    flag_string(POLE_X + 1, POLE_TOP, 128, 14, 9, 0)
+    flag_string(POLE_X + 1, POLE_TOP + 4, 128, 33, 7, 2)
+    flag_string(POLE_X, POLE_TOP + 1, -2, 40, 3, 4)
+
+    # the mouse on the meadow, with a soft shadow
+    mouse = shift(tibetan_mouse(), 31, 42)
+    for x in range(36, 56):
+        for y in range(65, 70):
+            if ((x + 0.5 - 45.5) / 9.5) ** 2 + ((y + 0.5 - 67.4) / 1.8) ** 2 <= 1:
+                px[(x, y)] = mix(px[(x, y)], rgb('#1b2410'), 0.45)
     px.update(mouse)
     im = Image.new('RGB', (W, H))
     for (x, y), c in px.items():
