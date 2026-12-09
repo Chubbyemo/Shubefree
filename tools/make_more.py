@@ -801,6 +801,133 @@ def rainy_window(frames=8):
     return ims
 
 
+# ---------------------------------------------------------------- 6. Gongga photo
+ROBE, ROBE_L, KHATA, SASH = rgb('#8e2a2e'), rgb('#a83a3c'), rgb('#f4f1e8'), rgb('#e6b422')
+TASSEL, BOOT = rgb('#d0333b'), rgb('#3a2a22')
+FLAGS = [rgb('#2f6fd0'), rgb('#f4f4f0'), rgb('#d63a32'), rgb('#3f9d4a'), rgb('#f2c230')]
+
+
+def tibetan_mouse():
+    """The original front-facing mouse, same body, dressed in a chuba with a khata."""
+    m = with_eyes(base_mouse(), 'dot')
+    g = {}
+    for (x, y), c in m.items():
+        if c == OUT: g[(x, y)] = c; continue
+        if y == 4 and 4 <= x <= 19: c = TASSEL               # Khampa red tassel round the head
+        elif y in (15, 16): c = KHATA                        # khata round the neck
+        elif y in (17, 18) and c == PINK: c = KHATA
+        elif 18 <= y <= 22 and c == BODY: c = SASH if (y == 22 and x in (9, 16)) else ROBE
+        elif y in (20, 21) and c == LIGHT: c = ROBE_L
+        elif y == 22 and c == LIGHT: c = SASH
+        elif y == 23 and c == LIGHT: c = FLAGS[x % 5]         # pulu stripes at the hem
+        elif y >= 24 and c == BODY: c = BOOT
+        g[(x, y)] = c
+    g[(12, 20)] = SASH; g[(13, 21)] = SASH                   # gold trim where the robe crosses over
+    for p in ((2, 6), (2, 7), (1, 8), (2, 8), (3, 8)): g[p] = TASSEL   # the tassel hanging by the ear
+    for p in ((5, 9), (6, 9), (13, 9), (14, 9)): g[p] = CHEEK         # high-altitude red cheeks
+    return g
+
+
+def gongga():
+    """A souvenir photo: the mouse in Tibetan dress under prayer flags, Minya Konka behind."""
+    W, H = 128, 72
+    rnd = random.Random(5)
+    px = {}
+    for y in range(H):  # deep high-altitude sky
+        c = mix(rgb('#1f5fb8'), rgb('#a9d2f0'), min(1, y / 44) ** 1.3)
+        for x in range(W): px[(x, y)] = c
+    # thin clouds
+    for cx, cy, w in ((22, 12, 18), (104, 9, 14), (60, 30, 30)):
+        for x in range(cx - w, cx + w):
+            for y in range(cy - 2, cy + 2):
+                if abs(x - cx) / w + abs(y - cy) / 2.6 < 1 and 0 <= x < W:
+                    px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.55)
+    # back ranges
+    def ridge(peaks, top_col, side_col, base_y, rock):
+        for x in range(W):
+            h = max(py + abs(x - pxx) * sl for pxx, py, sl in [(p[0], p[1], p[2]) for p in peaks] if True) if False else \
+                min(py + abs(x - pxx) * sl for pxx, py, sl in peaks)
+            for y in range(int(h), base_y):
+                left = min(peaks, key=lambda p: p[1] + abs(x - p[0]) * p[2])
+                lit = x <= left[0]
+                c = top_col if lit else side_col
+                if not lit and (x + y // 2) % 7 == 0 and y > h + 4: c = mix(c, rock, 0.6)
+                px[(x, y)] = c
+    ridge([(10, 30, 0.55), (40, 33, 0.5), (118, 28, 0.6)], rgb('#dfe8f3'), rgb('#9fb2cc'), 50, rgb('#5b6678'))
+    # Minya Konka: a steep pyramid with a sharp summit
+    PX, PY = 84, 4
+    for x in range(40, 128):
+        dl, dr = PX - x, x - PX
+        top = PY + (dl * 1.05 + (dl / 22) ** 2 * 6 if x <= PX else dr * 0.95)
+        for y in range(max(int(top), 0), 52):
+            if x <= PX:
+                c = rgb('#f6f9fd') if (y - top) < 14 else rgb('#e4ecf6')
+            else:
+                c = rgb('#b4c6de') if (y - top) < 10 else rgb('#93a8c6')
+            # rock bands and couloirs
+            if (x > PX and (x - y // 2) % 9 == 0 and y > 12) or (x <= PX and (x + y // 3) % 11 == 0 and y > 22 and (y - top) > 6):
+                c = mix(c, rgb('#4c5566'), 0.55)
+            if x == PX or (x == PX + 1 and y > 8):
+                c = mix(c, rgb('#ffffff'), 0.6)
+            px[(x, y)] = c
+    # summit plume of spindrift
+    for k in range(9):
+        x, y = PX + 1 + k, PY - 1 + k // 3
+        if 0 <= y: px[(x, y)] = mix(px[(x, y)], rgb('#ffffff'), 0.5 - k * 0.04)
+    # cloud sea along the foot
+    for x in range(W):
+        for y in range(44, 52):
+            t = 0.5 + 0.4 * math.sin(x / 5.0) * math.cos(y / 2.0)
+            if y > 46 + 2 * math.sin(x / 7.0): px[(x, y)] = mix(px[(x, y)], rgb('#f2f5f9'), max(0, min(1, t)))
+    # foreground alpine meadow and rocks
+    for x in range(W):
+        top = 52 + int(3 * math.sin(x / 13.0) + 2 * math.sin(x / 5.3))
+        for y in range(top, H):
+            d = (y - top) / 16
+            c = mix(rgb('#7a8a3e'), rgb('#4e5a2a'), min(1, d))
+            if rnd.random() < 0.12: c = mix(c, rgb('#b3a35a'), 0.5)
+            px[(x, y)] = c
+    for cx, cy, rr in ((100, 64, 5), (112, 60, 3), (8, 66, 4)):
+        for x in range(cx - rr, cx + rr + 1):
+            for y in range(cy - rr, cy + 2):
+                if ((x - cx) / rr) ** 2 + ((y - cy) / rr) ** 2 <= 1 and 0 <= x < W:
+                    px[(x, y)] = rgb('#8b8f94') if x < cx else rgb('#6b6f75')
+    # mani stone pile with a flag pole on the left
+    POLE_X = 14
+    for y in range(8, 64): px[(POLE_X, y)] = rgb('#5b3b22')
+    for i, (x0, x1, y) in enumerate(((7, 22, 63), (8, 21, 62), (9, 20, 61), (10, 19, 60), (11, 17, 59), (12, 16, 58))):
+        for x in range(x0, x1): px[(x, y)] = rgb('#a5a29c') if (x + i) % 4 else rgb('#7c7a76')
+    px[(13, 60)] = rgb('#c9b65a'); px[(17, 62)] = rgb('#c9b65a')
+    # strings of prayer flags fanning out from the pole
+    flags = {}
+    for (x1, y1, sag) in ((128, 16, 7), (128, 32, 6), (128, 50, 4)):
+        n = int(math.hypot(x1 - POLE_X, y1 - 8))
+        k = 0
+        for i in range(n):
+            t = i / n
+            x = POLE_X + (x1 - POLE_X) * t
+            y = 8 + (y1 - 8) * t + sag * 4 * t * (1 - t)
+            xi, yi = int(x), int(y)
+            flags[(xi, yi)] = rgb('#d8d2c4')
+            if i % 4 == 2:
+                col = FLAGS[k % 5]; k += 1
+                for dx in range(3):
+                    for dy in range(1, 4):
+                        flags[(xi + dx - 1, yi + dy)] = col if (dx, dy) != (2, 3) else mix(col, rgb('#000000'), 0.25)
+    for p, c in flags.items():
+        if 0 <= p[0] < W and 0 <= p[1] < H: px[p] = c
+    # the mouse, standing on the meadow, and its shadow
+    mouse = shift(tibetan_mouse(), 30, 42)
+    for x in range(36, 54):
+        for y in range(66, 69):
+            if ((x + 0.5 - 44.5) / 9) ** 2 + ((y + 0.5 - 67.2) / 1.6) ** 2 <= 1: px[(x, y)] = mix(px[(x, y)], rgb('#1c2210'), 0.4)
+    px.update(mouse)
+    im = Image.new('RGB', (W, H))
+    for (x, y), c in px.items():
+        if 0 <= x < W and 0 <= y < H: im.putpixel((x, y), c)
+    return im.resize((W * 15, H * 15), Image.NEAREST)
+
+
 def preview(seq, path, scale=6, cols=8):
     ims = [im for im, _ in crop(seq, 240)]
     w = ims[0].width
@@ -833,6 +960,7 @@ def main(argv):
     ims = rainy_window(frames=1)
     rp = os.path.join(out, '插画-雨天落地窗-1920x1080.png')
     ims[0].resize((1920, 1080), Image.NEAREST).save(rp, optimize=True)
+    gongga().save(os.path.join(out, '插画-贡嘎雪山合照-1920x1080.png'), optimize=True)
     pic = os.path.join(out, '插画-草地晒太阳-1920x1080.png')
     picnic().save(pic, optimize=True)
     print(pic, os.path.getsize(pic) // 1024, 'KB')
@@ -846,6 +974,8 @@ if __name__ == '__main__':
     if sys.argv[1] == 'rain':
         ims = rainy_window()
         ims[0].resize((1920, 1080), Image.NEAREST).save(sys.argv[2])
+    elif sys.argv[1] == 'gongga':
+        gongga().save(sys.argv[2])
     elif sys.argv[1] == 'back':
         g = mouse_back(); im = Image.new('RGB', (34, 34), (40, 90, 50))
         for (x, y), c in g.items(): im.putpixel((x + 4, y + 2), c)
